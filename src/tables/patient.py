@@ -263,6 +263,13 @@ def death_extracted() -> pd.DataFrame:
     death_joined = duckdb.query(q).df()
     return death_joined
 
+def _language_category(language_name: pd.Series) -> pd.Series:
+    # NOTE: matched case-insensitively, since older MIMIC-IV releases (e.g. the 2.2 demo) chart
+    # languages in upper case ('ENGLISH'); unmatched names (e.g. '?') are set to 'Unknown or NA' in merged()
+    # and there were only two categories in demo 2.2: 'ENGLISH' and '?'
+    lower_mapper = {k.lower(): v for k, v in LANGUAGE_MAPPER.items() if k is not None}
+    return language_name.str.lower().map(lower_mapper)
+
 def language_translated() -> pd.DataFrame:
     logger.info("fetching and processing the fourth component: language data...")
     query = f"""
@@ -273,7 +280,7 @@ def language_translated() -> pd.DataFrame:
     GROUP BY subject_id
     """
     df = duckdb.query(query).df()
-    df["language_category"] = df["language_name"].map(LANGUAGE_MAPPER)
+    df["language_category"] = _language_category(df["language_name"])
     return df
 
 def merged(
