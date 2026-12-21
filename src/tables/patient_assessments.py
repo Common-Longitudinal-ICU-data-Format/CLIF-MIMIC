@@ -199,26 +199,31 @@ def braden_fetched() -> pd.DataFrame:
     braden_mf = con.execute(query).fetchdf()
     return braden_mf
 
+# NOTE: each CAM-ICU itemid's label, keyed on itemid instead of taken from d_items, so a label spelled
+# differently in another release (e.g. 228300 'CAM-ICU MS change') still lands in its column
+CAM_ITEM_LABELS = {
+    228300: "CAM-ICU MS Change", 228337: "CAM-ICU MS Change", 229326: "CAM-ICU MS Change",
+    228301: "CAM-ICU Inattention", 228336: "CAM-ICU Inattention", 229325: "CAM-ICU Inattention",
+    228302: "CAM-ICU RASS LOC", 228334: "CAM-ICU Altered LOC",
+    228303: "CAM-ICU Disorganized thinking", 228335: "CAM-ICU Disorganized thinking",
+    229324: "CAM-ICU Disorganized thinking",
+}
+
 def cam_extracted() -> pd.DataFrame:
     logger.info("fetching CAM data...")
-    return fetch_mimic_events(
-        [228300, 228337, 229326, 228301, 228336, 229325, 228302, 228334, 228303, 228335, 229324]
-    )
+    return fetch_mimic_events(list(CAM_ITEM_LABELS))
 
 def cam_wide(cam_extracted: pd.DataFrame) -> pd.DataFrame:
+    cam_labeled = cam_extracted.assign(label=cam_extracted["itemid"].map(CAM_ITEM_LABELS))
+    cam_labels = ", ".join(f"'{label}'" for label in sorted(set(CAM_ITEM_LABELS.values())))
     query = f"""
     PIVOT (
-        SELECT
-            hadm_id, time,
-            itemid,
-            CASE
-                WHEN itemid = 228300 THEN 'CAM-ICU MS Change'
-                ELSE label
-            END AS label,
-            value
-        FROM cam_extracted
+        SELECT hadm_id, time, itemid, label, value
+        FROM cam_labeled
     )
-    ON label
+    -- NOTE: list every CAM label, in the alphabetical order a bare PIVOT would use, so each column
+    -- exists even when a label has no events in the extract (e.g. no 'CAM-ICU RASS LOC' in the MIMIC-IV demo)
+    ON label IN ({cam_labels})
     USING FIRST(value)
     GROUP BY hadm_id, time
     """
@@ -254,8 +259,10 @@ def cam_long(cam_total_computed: pd.DataFrame) -> pd.DataFrame:
     # unpivot (from wide to long) 
     query = f"""
     UNPIVOT (
+        -- NOTE: cast to VARCHAR: a CAM label with no events comes back from pandas as an all-NULL
+        -- INTEGER column, which UNPIVOT can't stack with the VARCHAR ones
         SELECT
-            COLUMNS(* EXCLUDE ('loc'))
+            hadm_id, time, COLUMNS('CAM-ICU|cam')::VARCHAR
         FROM cam_total_computed
     )
     ON COLUMNS('CAM-ICU|cam')
@@ -293,7 +300,7 @@ def gcs_raw_fetched() -> pd.DataFrame:
     raw_gcs_mapper = {
         '223900': 'gcs_verbal',
         '223901': 'gcs_motor',
-        '220739': 'gcs_eyes'
+        '220739': 'gcs_eye'  # NOTE: the mCIDE name, as in patient_assessments (not 'gcs_eyes')
     }
     raw_gcs_mapper_df = pd.DataFrame(
         list(raw_gcs_mapper.items()), columns=['itemid', 'assessment_category']
@@ -341,10 +348,10 @@ def gcs_raw_total_computed(gcs_raw_fetched: pd.DataFrame) -> pd.DataFrame:
         , assessment_name: 'COMPUTED FROM SUB-SCORES; NOT ORIGINALLY AVAILABLE IN MIMIC-IV'
         , assessment_category: 'gcs_total'
         , assessment_group: 'Neurological'
-        , numerical_value: gcs_eyes + gcs_verbal + gcs_motor
+        , numerical_value: gcs_eye + gcs_verbal + gcs_motor
         , categorical_value: NULL
         , text_value: NULL
-    WHERE (gcs_eyes + gcs_verbal + gcs_motor) IS NOT NULL
+    WHERE (gcs_eye + gcs_verbal + gcs_motor) IS NOT NULL
     UNION ALL
     -- original sub-score rows
     FROM gcs_raw_fetched
