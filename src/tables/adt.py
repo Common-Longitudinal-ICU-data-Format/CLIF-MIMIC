@@ -2,9 +2,9 @@
 import numpy as np
 import pandas as pd
 import logging
-from importlib import reload
+# from importlib import reload
 import src.utils
-reload(src.utils)
+# reload(src.utils)
 from src.utils import construct_mapper_dict, load_mapping_csv, \
     rename_and_reorder_cols, save_to_rclif, mimic_table_pathfinder, convert_tz_to_utc
 from src.logging_config import setup_logging, get_logger
@@ -35,7 +35,7 @@ def _main():
     mimic_transfers = pd.read_parquet(mimic_table_pathfinder("transfers"))
     
     logger.info("filtering out NA transfers...") 
-    adt = mimic_transfers.dropna(subset=["hadm_id"]) \
+    adt = mimic_transfers.dropna(subset=["hadm_id", "careunit"]) \
         .query("careunit != 'UNKNOWN'")
     
     logger.info("mapping mimic careunit to clif location_category and location_type...")
